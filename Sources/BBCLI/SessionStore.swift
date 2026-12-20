@@ -57,8 +57,23 @@ enum SessionStore {
 
     // MARK: - Location
 
+    private static var baseDirectory: URL {
+        let env = ProcessInfo.processInfo.environment
+        if let override = env["BBCLI_HOME"], !override.isEmpty {
+            return URL(fileURLWithPath: override, isDirectory: true)
+        }
+        let home = FileManager.default.homeDirectoryForCurrentUser
+        if !home.path.isEmpty && home.path != "/" {
+            return home
+        }
+        if let envHome = env["USERPROFILE"] ?? env["HOME"], !envHome.isEmpty {
+            return URL(fileURLWithPath: envHome, isDirectory: true)
+        }
+        return FileManager.default.temporaryDirectory
+    }
+
     private static var directory: URL {
-        URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent(".bbcli", isDirectory: true)
+        baseDirectory.appendingPathComponent(".bbcli", isDirectory: true)
     }
 
     private static var file: URL {
@@ -116,34 +131,51 @@ enum SessionStore {
 
         do {
             if !manager.fileExists(atPath: directory.path) {
+                #if os(Windows)
+                let dirAttributes: [FileAttributeKey: Any]? = nil
+                #else
+                let dirAttributes: [FileAttributeKey: Any]? = [.posixPermissions: 0o700]
+                #endif
                 try manager.createDirectory(
                     at: directory,
                     withIntermediateDirectories: true,
-                    attributes: [.posixPermissions: 0o700]
+                    attributes: dirAttributes
                 )
             }
 
             let data = try JSONEncoder().encode(sessions)
 
-            // Write to a sibling temp file created directly with mode 0o600
-            // and atomically rename into place so credentials are never
-            // momentarily world-readable via default umask.
+            // Write to a sibling temp file (created with mode 0o600 on POSIX
+            // platforms so credentials are never momentarily world-readable)
+            // and atomically replace `sessions.json` using Foundation's
+            // cross-platform file replacement API.
             let tempFile = directory.appendingPathComponent(".sessions.\(UUID().uuidString).tmp")
+            #if os(Windows)
+            let fileAttributes: [FileAttributeKey: Any]? = nil
+            #else
+            let fileAttributes: [FileAttributeKey: Any]? = [.posixPermissions: 0o600]
+            #endif
             guard manager.createFile(
                 atPath: tempFile.path,
                 contents: data,
-                attributes: [.posixPermissions: 0o600]
+                attributes: fileAttributes
             ) else {
                 throw NSError(
-                    domain: NSPOSIXErrorDomain,
-                    code: Int(EIO),
+                    domain: NSCocoaErrorDomain,
+                    code: NSFileWriteUnknownError,
                     userInfo: [NSLocalizedDescriptionKey: "Failed to create temporary session file"]
                 )
             }
-            if rename(tempFile.path, file.path) != 0 {
-                let err = errno
+
+            do {
+                if manager.fileExists(atPath: file.path) {
+                    _ = try manager.replaceItemAt(file, withItemAt: tempFile)
+                } else {
+                    try manager.moveItem(at: tempFile, to: file)
+                }
+            } catch {
                 try? manager.removeItem(at: tempFile)
-                throw NSError(domain: NSPOSIXErrorDomain, code: Int(err))
+                throw error
             }
         } catch {
             // Never fatal: a CLI that can't cache its session should still
@@ -154,6 +186,6 @@ enum SessionStore {
 
     /// Where the store lives, for the `--forget` message and `--help`.
     static var displayPath: String {
-        file.path.replacingOccurrences(of: NSHomeDirectory(), with: "~")
+        file.path.replacingOccurrences(of: baseDirectory.path, with: "~")
     }
 }

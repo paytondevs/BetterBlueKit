@@ -142,23 +142,19 @@ private final class NoRedirectDelegate: NSObject, URLSessionTaskDelegate {
     }
 }
 
-/// Creates an isolated ephemeral URLSession for a single OneApp/CCI login flow
-/// so authorize cookies stay isolated from other accounts and custom/mock
+/// Creates an isolated ephemeral URLSession pair for a single OneApp/CCI login
+/// flow so authorize cookies stay isolated from other accounts and custom/mock
 /// `protocolClasses` on the client's `urlSession` are preserved.
-private func makeIsolatedLoginSessions(
+///
+/// Both sessions share the fresh in-memory `HTTPCookieStorage` allocated by
+/// `URLSessionConfiguration.ephemeral`, avoiding disk writes and platform-
+/// specific cookie path quirks across Apple, Linux, Windows, and Android.
+internal func makeIsolatedLoginSessions(
     from baseConfiguration: URLSessionConfiguration
 ) -> (authorizeSession: URLSession, noRedirectSession: URLSession) {
-    #if canImport(Darwin)
-    let cookieStorage = HTTPCookieStorage()
-    #else
-    let cookieStorage = HTTPCookieStorage.sharedCookieStorage(
-        forGroupContainerIdentifier: "betterblue-cci-\(UUID().uuidString)"
-    )
-    #endif
-    cookieStorage.cookieAcceptPolicy = .always
-
     let authorizeConfig = URLSessionConfiguration.ephemeral
-    authorizeConfig.httpCookieStorage = cookieStorage
+    let cookieStorage = authorizeConfig.httpCookieStorage
+    cookieStorage?.cookieAcceptPolicy = .always
     authorizeConfig.httpShouldSetCookies = true
     authorizeConfig.protocolClasses = baseConfiguration.protocolClasses
 

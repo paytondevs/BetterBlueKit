@@ -1,6 +1,15 @@
 // swift-tools-version:6.2
 import PackageDescription
 
+// Used on non-Apple platforms where Apple's CryptoKit is unavailable; on Apple
+// platforms BetterBlueKit imports system CryptoKit directly.
+let nonAppleCryptoPlatforms: [Platform] = [
+    .linux,
+    .windows,
+    .android,
+    .wasi
+]
+
 let package = Package(
     name: "BetterBlueKit",
     platforms: [
@@ -19,9 +28,7 @@ let package = Package(
         )
     ],
     dependencies: [
-        // Used on Linux where Apple's CryptoKit is unavailable; on Apple
-        // platforms BetterBlueKit imports system CryptoKit directly.
-        .package(url: "https://github.com/apple/swift-crypto.git", from: "3.10.0"),
+        .package(url: "https://github.com/apple/swift-crypto.git", "3.10.0"..<"5.0.0"),
         // Commented out for local-package use: the SwiftLint build tool
         // plugin conflicts with the main BetterBlue project build.
         // Uncomment when pushing upstream to the standalone repo.
@@ -31,7 +38,11 @@ let package = Package(
         .target(
             name: "BetterBlueKit",
             dependencies: [
-                .product(name: "Crypto", package: "swift-crypto", condition: .when(platforms: [.linux]))
+                .product(
+                    name: "Crypto",
+                    package: "swift-crypto",
+                    condition: .when(platforms: nonAppleCryptoPlatforms)
+                )
             ],
             path: "Sources/BetterBlueKit",
             resources: [
