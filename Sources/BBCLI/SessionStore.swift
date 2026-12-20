@@ -39,6 +39,9 @@
 
 import BetterBlueKit
 import Foundation
+#if os(Windows)
+import WinSDK
+#endif
 
 /// What one account's saved session holds.
 struct CLISession: Codable {
@@ -147,8 +150,8 @@ enum SessionStore {
 
             // Write to a sibling temp file (created with mode 0o600 on POSIX
             // platforms so credentials are never momentarily world-readable)
-            // and atomically replace `sessions.json` using Foundation's
-            // cross-platform file replacement API.
+            // and atomically replace `sessions.json` (`MoveFileExW` on Windows,
+            // `FileManager.replaceItemAt` on POSIX/Apple/Android).
             let tempFile = directory.appendingPathComponent(".sessions.\(UUID().uuidString).tmp")
             #if os(Windows)
             let fileAttributes: [FileAttributeKey: Any]? = nil
@@ -168,11 +171,27 @@ enum SessionStore {
             }
 
             do {
+                #if os(Windows)
+                let moved = tempFile.path.withCString(encodedAs: UTF16.self) { src in
+                    file.path.withCString(encodedAs: UTF16.self) { dst in
+                        MoveFileExW(src, dst, DWORD(MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH))
+                    }
+                }
+                if !moved {
+                    let err = GetLastError()
+                    throw NSError(
+                        domain: "Win32Error",
+                        code: Int(err),
+                        userInfo: [NSLocalizedDescriptionKey: "MoveFileExW failed with error \(err)"]
+                    )
+                }
+                #else
                 if manager.fileExists(atPath: file.path) {
                     _ = try manager.replaceItemAt(file, withItemAt: tempFile)
                 } else {
                     try manager.moveItem(at: tempFile, to: file)
                 }
+                #endif
             } catch {
                 try? manager.removeItem(at: tempFile)
                 throw error
